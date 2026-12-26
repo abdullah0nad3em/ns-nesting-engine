@@ -445,7 +445,8 @@ impl OptimizerEngine {
 
             if !ran_ruin {
                 // Simulated Annealing mutation over unlocked genome order + allowed rotations
-                let mutated = self.mutate_genome(&self.current_genome);
+                let mutated =
+                    Self::mutate_genome(&self.current_genome, &self.catalog, &mut self.rng);
                 let layout = self.pack_from_genome(&mutated);
                 let (mut norm_pl, mut metrics) = self.evaluate_and_verify(&layout.placements);
 
@@ -906,7 +907,7 @@ impl OptimizerEngine {
                                 pt.x + cluster.combined_bbox.width(),
                                 pt.y + cluster.combined_bbox.height(),
                             );
-                            let sc = self.directional_score(pt.x, pt.y, cbox);
+                            let sc = directional_score_for(&self.analysis, pt.x, pt.y, cbox);
                             if let Some((_, _, _, b_sc)) = &best_pair {
                                 if sc >= *b_sc {
                                     continue;
@@ -1354,19 +1355,23 @@ impl OptimizerEngine {
         items
     }
 
-    fn mutate_genome(&mut self, base: &[OrderGene]) -> Vec<OrderGene> {
+    fn mutate_genome(
+        base: &[OrderGene],
+        catalog: &[NfpPartCatalogEntry],
+        rng: &mut Xorshift64,
+    ) -> Vec<OrderGene> {
         let mut next = base.to_vec();
         let n = next.len();
         if n == 0 {
             return next;
         }
 
-        let move_type = self.rng.next_usize(4);
+        let move_type = rng.next_usize(4);
         match move_type {
             // 0: Swap two items (respecting priority order softly by preferring same-priority swaps)
             0 if n >= 2 => {
-                let i = self.rng.next_usize(n);
-                let mut j = self.rng.next_usize(n);
+                let i = rng.next_usize(n);
+                let mut j = rng.next_usize(n);
                 if i == j {
                     j = (i + 1) % n;
                 }
@@ -1374,8 +1379,8 @@ impl OptimizerEngine {
             }
             // 1: Relocate a single item to another index
             1 if n >= 2 => {
-                let from = self.rng.next_usize(n);
-                let to = self.rng.next_usize(n);
+                let from = rng.next_usize(n);
+                let to = rng.next_usize(n);
                 if from != to {
                     let gene = next.remove(from);
                     next.insert(to, gene);
@@ -1383,16 +1388,16 @@ impl OptimizerEngine {
             }
             // 2: Mutate preferred allowed rotation for an item or a whole SKU
             2 => {
-                let idx = self.rng.next_usize(n);
+                let idx = rng.next_usize(n);
                 let p_idx = next[idx].part_idx;
-                let rot_len = self.catalog[p_idx].orientations.len();
+                let rot_len = catalog[p_idx].orientations.len();
                 if rot_len > 1 {
-                    let new_pref = if self.rng.next_usize(4) == 0 {
+                    let new_pref = if rng.next_usize(4) == 0 {
                         None
                     } else {
-                        Some(self.rng.next_usize(rot_len))
+                        Some(rng.next_usize(rot_len))
                     };
-                    if self.rng.next_usize(2) == 0 {
+                    if rng.next_usize(2) == 0 {
                         next[idx].preferred_rot_idx = new_pref;
                     } else {
                         for g in &mut next {
@@ -1408,8 +1413,8 @@ impl OptimizerEngine {
             }
             // 3: 2-opt short window reversal
             _ if n >= 3 => {
-                let a = self.rng.next_usize(n);
-                let span = 2 + self.rng.next_usize((n - a).min(6));
+                let a = rng.next_usize(n);
+                let span = 2 + rng.next_usize((n - a).min(6));
                 let b = (a + span).min(n);
                 if b > a + 1 {
                     next[a..b].reverse();
@@ -1419,10 +1424,6 @@ impl OptimizerEngine {
         }
 
         next
-    }
-
-    fn directional_score(&self, x: i64, y: i64, bbox: BBoxI) -> (i64, i64, i64) {
-        directional_score_for(&self.analysis, x, y, bbox)
     }
 
     /// Packs a full multi-sheet layout deterministically following `genome` order & preferred
