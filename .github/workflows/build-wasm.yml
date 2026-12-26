@@ -1,0 +1,64 @@
+name: Build & Test ns-nesting-wasm
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-wasm:
+    name: Test & Build WebAssembly Package
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable + wasm32-unknown-unknown target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo registry and target directory
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install wasm-pack
+        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+
+      - name: Run native Rust release unit test suite
+        run: cargo test --release
+
+      - name: Build WebAssembly package (target=web, release)
+        run: wasm-pack build --target web --release --out-dir pkg
+
+      - name: Optimize WASM binary with wasm-opt -Oz (when available)
+        run: |
+          if ! command -v wasm-opt >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq binaryen || true
+          fi
+          if command -v wasm-opt >/dev/null 2>&1; then
+            echo "Running wasm-opt -Oz..."
+            wasm-opt -Oz -o pkg/ns_nesting_wasm_bg.wasm pkg/ns_nesting_wasm_bg.wasm
+          else
+            echo "wasm-opt not available; keeping rustc LTO-optimized WASM output."
+          fi
+
+      - name: Verify generated pkg/ files
+        run: |
+          ls -lh pkg/
+          for f in ns_nesting_wasm.js ns_nesting_wasm_bg.wasm ns_nesting_wasm.d.ts package.json; do
+            test -f "pkg/$f" || { echo "Missing expected artifact: pkg/$f"; exit 1; }
+          done
+
+      - name: Upload downloadable WASM package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ns-nesting-wasm-pkg
+          path: |
+            pkg/ns_nesting_wasm.js
+            pkg/ns_nesting_wasm_bg.wasm
+            pkg/ns_nesting_wasm.d.ts
+            pkg/package.json
+          if-no-files-found: error
+          retention-days: 30
